@@ -4,6 +4,10 @@ An end-to-end automated business intelligence workflow that transforms student e
 
 ## Project Overview
 
+## 🌐 Live Dashboard
+
+[View the Interactive Analytics Report](https://shathanaelmansour-collab.github.io/AI-Powered-Student-Engagement-Analytics-Reporting-System/Student_Engagement_Report.html)
+
 This project combines traditional data analytics, generative AI, and workflow automation using n8n. The sample dataset contains 1,000 student records. The system monitors learning engagement, academic performance, recorded payments, subscription renewal, and data quality.
 
 ## Workflow Architecture
