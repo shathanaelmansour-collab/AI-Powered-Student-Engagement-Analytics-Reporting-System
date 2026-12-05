@@ -1,0 +1,308 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "documentId": {
+          "__rl": true,
+          "value": "1gUlCfIlqD3pD2ZxUGDmsGeW0eOFgvZVUJm8hXzWZyrQ",
+          "mode": "list",
+          "cachedResultName": "Untitled spreadsheet",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1gUlCfIlqD3pD2ZxUGDmsGeW0eOFgvZVUJm8hXzWZyrQ/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 125074580,
+          "mode": "list",
+          "cachedResultName": "Dataset",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1gUlCfIlqD3pD2ZxUGDmsGeW0eOFgvZVUJm8hXzWZyrQ/edit#gid=125074580"
+        },
+        "options": {}
+      },
+      "id": "0155e59c-c72c-46f1-81ab-24faeaa5686d",
+      "name": "Google Sheets Trigger",
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "googleSheetsTriggerOAuth2Api": {
+          "id": "8had8mp291FBOxLW",
+          "name": "Google Sheets Trigger account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "\n# ==========================================\n# Student Engagement - Data Cleaning\n# ==========================================\n\ncleaned_data = []\nseen_ids = set()\n\n\n# 1. Clean text values\ndef clean_text(value):\n    if value is None:\n        return None\n\n    value = str(value).strip()\n\n    if value.lower() in [\"\", \"none\", \"null\", \"nan\", \"n/a\"]:\n        return None\n\n    return value\n\n\n# 2. Clean and validate numeric values\ndef clean_number(value, minimum=0, maximum=None,\n                 integer=False):\n\n    try:\n        value = float(value)\n\n        if not minimum <= value < float(\"inf\"):\n            return None\n\n        if maximum is not None and value > maximum:\n            return None\n\n        if integer:\n            if not value.is_integer():\n                return None\n            return int(value)\n\n        return round(value, 2)\n\n    except (ValueError, TypeError):\n        return None\n\n\n# 3. Convert Excel serial dates without imports\ndef clean_date(value):\n\n    value = clean_text(value)\n\n    if value is None:\n        return None\n\n    try:\n        serial = float(value)\n\n        if not 61 <= serial <= 2958465:\n            return None\n\n        days = int(serial) - 25569\n\n        # Convert days to Gregorian calendar date\n        z = days + 719468\n        era = z // 146097\n        doe = z - era * 146097\n        yoe = (doe - doe // 1460\n               + doe // 36524\n               - doe // 146096) // 365\n\n        year = yoe + era * 400\n\n        doy = doe - (\n            365 * yoe + yoe // 4 - yoe // 100\n        )\n\n        mp = (5 * doy + 2) // 153\n        day = doy - (153 * mp + 2) // 5 + 1\n        month = mp + (3 if mp < 10 else -9)\n\n        if month <= 2:\n            year += 1\n\n        return f\"{year:04d}-{month:02d}-{day:02d}\"\n\n    except (ValueError, TypeError, OverflowError):\n\n        # Preserve dates already in ISO format\n        if len(value) >= 10:\n            if value[4] == \"-\" and value[7] == \"-\":\n                return value[:10]\n\n        return None\n\n\n# 4. Standardize categorical values\ndef clean_category(value, allowed_values):\n\n    value = clean_text(value)\n\n    if value is None:\n        return None\n\n    for category in allowed_values:\n        if value.lower() == category.lower():\n            return category\n\n    return None\n\n\n# 5. Process all incoming Google Sheets records\nfor item in _items:\n\n    row = item[\"json\"]\n\n    student_id = clean_text(row.get(\"StudentID\"))\n\n    # Remove records without StudentID\n    if student_id is None:\n        continue\n\n    student_id = student_id.upper()\n\n    # Remove duplicate StudentIDs\n    if student_id in seen_ids:\n        continue\n\n    seen_ids.add(student_id)\n\n    # Clean each column\n    cleaned_row = {\n\n        \"StudentID\": student_id,\n\n        \"Name\": clean_text(row.get(\"Name\")),\n\n        \"Age\": clean_number(\n            row.get(\"Age\"), 1, 120, True\n        ),\n\n        \"Gender\": clean_category(\n            row.get(\"Gender\"),\n            [\"Male\", \"Female\", \"Other\"]\n        ),\n\n        \"Location\": clean_text(\n            row.get(\"Location\")\n        ),\n\n        \"EnrollmentDate\": clean_date(\n            row.get(\"EnrollmentDate\")\n        ),\n\n        \"AvgSessionTime\": clean_number(\n            row.get(\"AvgSessionTime\")\n        ),\n\n        \"VideosWatched\": clean_number(\n            row.get(\"VideosWatched\"),\n            integer=True\n        ),\n\n        \"AssignmentsSubmitted\": clean_number(\n            row.get(\"AssignmentsSubmitted\"),\n            integer=True\n        ),\n\n        \"QuizScoresAvg\": clean_number(\n            row.get(\"QuizScoresAvg\"), 0, 100\n        ),\n\n        \"LastLogin\": clean_date(\n            row.get(\"LastLogin\")\n        ),\n\n        \"SubscriptionType\": clean_category(\n            row.get(\"SubscriptionType\"),\n            [\"Free\", \"Basic\", \"Premium\"]\n        ),\n\n        \"PaymentAmount\": clean_number(\n            row.get(\"PaymentAmount\")\n        ),\n\n        \"PurchaseDate\": clean_date(\n            row.get(\"PurchaseDate\")\n        ),\n\n        \"Renewed\": clean_category(\n            row.get(\"Renewed\"),\n            [\"Yes\", \"No\"]\n        )\n    }\n\n    # Standardize location\n    if cleaned_row[\"Location\"] is not None:\n        cleaned_row[\"Location\"] = (\n            cleaned_row[\"Location\"].title()\n        )\n\n    # 6. Check data consistency\n    issues = []\n\n    for column, value in cleaned_row.items():\n        if value is None:\n            issues.append(\"Missing or invalid \" + column)\n\n    enrollment = cleaned_row[\"EnrollmentDate\"]\n    login = cleaned_row[\"LastLogin\"]\n    purchase = cleaned_row[\"PurchaseDate\"]\n\n    if enrollment and login and login < enrollment:\n        issues.append(\"Last login before enrollment\")\n\n    if enrollment and purchase and purchase < enrollment:\n        issues.append(\"Purchase before enrollment\")\n\n    if (cleaned_row[\"SubscriptionType\"] == \"Free\"\n        and cleaned_row[\"PaymentAmount\"] is not None\n        and cleaned_row[\"PaymentAmount\"] > 0):\n\n        issues.append(\"Free subscription with payment\")\n\n    cleaned_row[\"DataQualityStatus\"] = (\n        \"Needs Review\" if issues else \"Valid\"\n    )\n\n    cleaned_row[\"DataQualityIssues\"] = \"; \".join(issues)\n\n    cleaned_data.append({\n        \"json\": cleaned_row\n    })\n\n\n# 7. Return cleaned data to the next n8n node\nreturn cleaned_data\n"
+      },
+      "id": "bfa55b22-ad88-4716-8619-e3e72fea8008",
+      "name": "Code in Python",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "\n# ==========================================\n# 1-10. LOAD CLEANED DATA AND COMPUTE KPIs\n# ==========================================\n\ndata = [item[\"json\"] for item in _items]\n\n\ndef nums(field):\n    return [r[field] for r in data\n            if isinstance(r.get(field), (int, float))]\n\n\ndef avg(values):\n    return round(sum(values) / len(values), 2) if values else 0\n\n\ndef pct(part, whole):\n    return round(part * 100 / whole, 2) if whole else 0\n\n\ndef group_count(field):\n    out = {}\n    for r in data:\n        key = r.get(field) or \"Unknown\"\n        out[key] = out.get(key, 0) + 1\n    return out\n\n\nages = nums(\"Age\")\nquiz_scores = nums(\"QuizScoresAvg\")\nsessions = nums(\"AvgSessionTime\")\nvideos = nums(\"VideosWatched\")\nassignments = nums(\"AssignmentsSubmitted\")\npayments = nums(\"PaymentAmount\")\ntotal = len(data)\n\nengagement_kpis = {\n    \"TotalStudents\": total,\n    \"AvgSessionTime\": avg(sessions),\n    \"AvgVideosWatched\": avg(videos),\n    \"AvgAssignmentsSubmitted\": avg(assignments)\n}\n\nacademic_kpis = {\n    \"AvgQuizScore\": avg(quiz_scores),\n    \"MaxQuizScore\": max(quiz_scores) if quiz_scores else 0,\n    \"MinQuizScore\": min(quiz_scores) if quiz_scores else 0\n}\n\nfinancial_kpis = {\n    \"TotalRecordedRevenue\": round(sum(payments), 2),\n    \"AvgPayment\": avg(payments),\n    \"PayingStudents\": len([p for p in payments if p > 0])\n}\n\nrenewed_yes = len([r for r in data if r.get(\"Renewed\") == \"Yes\"])\nrenewed_no = len([r for r in data if r.get(\"Renewed\") == \"No\"])\nretention_kpis = {\n    \"Renewed\": renewed_yes,\n    \"NotRenewed\": renewed_no,\n    \"RenewalRatePercent\": pct(renewed_yes, renewed_yes + renewed_no)\n}\n\nsubscription_analysis = group_count(\"SubscriptionType\")\nlocation_analysis = group_count(\"Location\")\ngender_analysis = group_count(\"Gender\")\n\nneeds_review = len(\n    [r for r in data if r.get(\"DataQualityStatus\") == \"Needs Review\"]\n)\ndata_quality_kpis = {\n    \"ValidRecords\": total - needs_review,\n    \"NeedsReview\": needs_review,\n    \"NeedsReviewPercent\": pct(needs_review, total)\n}\n\n\n# ==========================================\n# 11. PREPARE CHART DATA\n# ==========================================\n\n# Age distribution\nage_distribution = {}\n\nfor age in ages:\n    age = int(age)\n    age_distribution[age] = (\n        age_distribution.get(age, 0) + 1\n    )\n\nage_chart = [\n    {\n        \"Age\": age,\n        \"Students\": age_distribution[age]\n    }\n    for age in sorted(age_distribution)\n]\n\n\n# Quiz score distribution\nscore_distribution = {\n    \"0-19\": 0,\n    \"20-39\": 0,\n    \"40-59\": 0,\n    \"60-79\": 0,\n    \"80-100\": 0\n}\n\nfor score in quiz_scores:\n    if score < 20:\n        score_distribution[\"0-19\"] += 1\n    elif score < 40:\n        score_distribution[\"20-39\"] += 1\n    elif score < 60:\n        score_distribution[\"40-59\"] += 1\n    elif score < 80:\n        score_distribution[\"60-79\"] += 1\n    else:\n        score_distribution[\"80-100\"] += 1\n\n\n# Monthly enrollments\nmonthly_enrollments = {}\n\nfor row in data:\n    date = row.get(\"EnrollmentDate\")\n\n    if date and len(date) >= 10:\n        month = date[:7]\n\n        monthly_enrollments[month] = (\n            monthly_enrollments.get(month, 0) + 1\n        )\n\n\n# Monthly recorded payments\nmonthly_payments = {}\n\nfor row in data:\n    date = row.get(\"PurchaseDate\")\n    payment = row.get(\"PaymentAmount\")\n\n    if date and payment is not None:\n        month = date[:7]\n\n        monthly_payments[month] = (\n            monthly_payments.get(month, 0)\n            + float(payment)\n        )\n\n\n# Session time vs quiz score\nsession_scatter = []\n\nfor row in data:\n    session = row.get(\"AvgSessionTime\")\n    score = row.get(\"QuizScoresAvg\")\n\n    if session is not None and score is not None:\n        session_scatter.append({\n            \"x\": session,\n            \"y\": score\n        })\n\n\n# Videos watched vs quiz score\nvideo_scatter = []\n\nfor row in data:\n    watched = row.get(\"VideosWatched\")\n    score = row.get(\"QuizScoresAvg\")\n\n    if watched is not None and score is not None:\n        video_scatter.append({\n            \"x\": watched,\n            \"y\": score\n        })\n\n\n# ==========================================\n# 12. RETURN KPIs AND CHART DATA\n# ==========================================\n\nreturn [{\n    \"json\": {\n        \"EngagementKPIs\": engagement_kpis,\n        \"AcademicKPIs\": academic_kpis,\n        \"FinancialKPIs\": financial_kpis,\n        \"RetentionKPIs\": retention_kpis,\n        \"SubscriptionAnalysis\": subscription_analysis,\n        \"LocationAnalysis\": location_analysis,\n        \"GenderAnalysis\": gender_analysis,\n        \"DataQualityKPIs\": data_quality_kpis,\n\n        \"ChartData\": {\n            \"AgeDistribution\": age_chart,\n\n            \"QuizScoreDistribution\":\n                score_distribution,\n\n            \"MonthlyEnrollments\": {\n                key: monthly_enrollments[key]\n                for key in sorted(monthly_enrollments)\n            },\n\n            \"MonthlyPayments\": {\n                key: round(monthly_payments[key], 2)\n                for key in sorted(monthly_payments)\n            },\n\n            \"SessionTimeVsQuizScore\":\n                session_scatter,\n\n            \"VideosWatchedVsQuizScore\":\n                video_scatter\n        }\n    }\n}]\n"
+      },
+      "id": "bed968f9-c770-4a94-bd5a-542b18af5771",
+      "name": "Code in Python1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "\n# ==========================================\n# STUDENT ENGAGEMENT - DATA VISUALIZATION\n# ==========================================\n\nreport = _items[0][\"json\"]\n\nengagement = report[\"EngagementKPIs\"]\nacademic = report[\"AcademicKPIs\"]\nfinancial = report[\"FinancialKPIs\"]\nretention = report[\"RetentionKPIs\"]\nsubscriptions = report[\"SubscriptionAnalysis\"]\nlocations = report[\"LocationAnalysis\"]\ngenders = report[\"GenderAnalysis\"]\nquality = report[\"DataQualityKPIs\"]\nchart_data = report[\"ChartData\"]\n\ncharts = []\n\ncolors = [\n    \"#2563EB\",\n    \"#14B8A6\",\n    \"#F59E0B\",\n    \"#8B5CF6\",\n    \"#EC4899\",\n    \"#64748B\"\n]\n\n\n# ==========================================\n# CHART GENERATOR FUNCTION\n# ==========================================\n\ndef add_chart(name, chart_type, labels, values,\n              dataset_label, x_title=\"\",\n              y_title=\"\", percentage=False,\n              horizontal=False):\n\n    dataset = {\n        \"label\": dataset_label,\n        \"data\": values,\n        \"backgroundColor\": colors[0],\n        \"borderWidth\": 1\n    }\n\n    if chart_type in [\"pie\", \"doughnut\", \"bar\"]:\n        dataset[\"backgroundColor\"] = [\n            colors[i % len(colors)]\n            for i in range(len(values))\n        ]\n\n    if chart_type == \"line\":\n        dataset[\"borderColor\"] = colors[0]\n        dataset[\"fill\"] = False\n        dataset[\"tension\"] = 0.3\n\n    if chart_type == \"scatter\":\n        dataset[\"backgroundColor\"] = \"#2563EB55\"\n        dataset[\"pointRadius\"] = 3\n\n    options = {\n        \"plugins\": {\n            \"title\": {\n                \"display\": True,\n                \"text\": name,\n                \"font\": {\"size\": 22}\n            },\n            \"legend\": {\n                \"display\": chart_type in [\n                    \"pie\", \"doughnut\"\n                ],\n                \"position\": \"bottom\"\n            }\n        }\n    }\n\n    if chart_type not in [\"pie\", \"doughnut\"]:\n\n        options[\"scales\"] = {\n            \"x\": {\n                \"title\": {\n                    \"display\": bool(x_title),\n                    \"text\": x_title\n                }\n            },\n            \"y\": {\n                \"beginAtZero\": True,\n                \"title\": {\n                    \"display\": bool(y_title),\n                    \"text\": y_title\n                }\n            }\n        }\n\n        if percentage:\n            options[\"scales\"][\"y\"][\"max\"] = 100\n\n    if horizontal:\n        options[\"indexAxis\"] = \"y\"\n        options[\"scales\"][\"x\"][\"beginAtZero\"] = True\n\n    charts.append({\n        \"json\": {\n            \"ChartName\": name,\n            \"ChartConfig\": {\n                \"type\": chart_type,\n                \"data\": {\n                    \"labels\": labels,\n                    \"datasets\": [dataset]\n                },\n                \"options\": options\n            }\n        }\n    })\n\n\n# ==========================================\n# 1. SUBSCRIPTION DISTRIBUTION\n# ==========================================\n\nadd_chart(\n    \"Student Subscription Distribution\",\n    \"doughnut\",\n    list(subscriptions.keys()),\n    list(subscriptions.values()),\n    \"Students\"\n)\n\n\n# ==========================================\n# 2. STUDENTS BY LOCATION\n# ==========================================\n\nsorted_locations = sorted(\n    locations.items(),\n    key=lambda item: item[1],\n    reverse=True\n)\n\nadd_chart(\n    \"Students by Location\",\n    \"bar\",\n    [item[0] for item in sorted_locations],\n    [item[1] for item in sorted_locations],\n    \"Students\",\n    \"Number of Students\",\n    \"Location\",\n    horizontal=True\n)\n\n\n# ==========================================\n# 3. GENDER DISTRIBUTION\n# ==========================================\n\nadd_chart(\n    \"Student Gender Distribution\",\n    \"pie\",\n    list(genders.keys()),\n    list(genders.values()),\n    \"Students\"\n)\n\n\n# ==========================================\n# 4. STUDENT RETENTION\n# ==========================================\n\nadd_chart(\n    \"Student Renewal Status\",\n    \"doughnut\",\n    [\"Renewed\", \"Not Renewed\"],\n    [\n        retention[\"Renewed\"],\n        retention[\"NotRenewed\"]\n    ],\n    \"Students\"\n)\n\n\n# ==========================================\n# 5. PAYING VS NON-PAYING STUDENTS\n# ==========================================\n\ntotal_students = engagement[\"TotalStudents\"]\npaying_students = financial[\"PayingStudents\"]\n\nadd_chart(\n    \"Paying vs Non-Paying Students\",\n    \"pie\",\n    [\"Paying\", \"Non-Paying\"],\n    [\n        paying_students,\n        total_students - paying_students\n    ],\n    \"Students\"\n)\n\n\n# ==========================================\n# 6. ACADEMIC PERFORMANCE\n# ==========================================\n\nadd_chart(\n    \"Academic Performance Overview\",\n    \"bar\",\n    [\"Minimum\", \"Average\", \"Maximum\"],\n    [\n        academic[\"MinQuizScore\"],\n        academic[\"AvgQuizScore\"],\n        academic[\"MaxQuizScore\"]\n    ],\n    \"Quiz Score\",\n    \"Performance Metric\",\n    \"Quiz Score (%)\",\n    percentage=True\n)\n\n\n# ==========================================\n# 7. STUDENT AGE DISTRIBUTION\n# ==========================================\n\nage_data = chart_data.get(\"AgeDistribution\", [])\n\nif age_data:\n\n    add_chart(\n        \"Student Age Distribution\",\n        \"bar\",\n        [str(row[\"Age\"]) for row in age_data],\n        [row[\"Students\"] for row in age_data],\n        \"Students\",\n        \"Age\",\n        \"Number of Students\"\n    )\n\n\n# ==========================================\n# 8. QUIZ SCORE DISTRIBUTION\n# ==========================================\n\nscores = chart_data.get(\n    \"QuizScoreDistribution\", {}\n)\n\nif scores:\n\n    add_chart(\n        \"Quiz Score Distribution\",\n        \"bar\",\n        list(scores.keys()),\n        list(scores.values()),\n        \"Students\",\n        \"Score Range\",\n        \"Number of Students\"\n    )\n\n\n# ==========================================\n# 9. MONTHLY STUDENT ENROLLMENTS\n# ==========================================\n\nenrollments = chart_data.get(\n    \"MonthlyEnrollments\", {}\n)\n\nif enrollments:\n\n    months = sorted(enrollments.keys())\n\n    add_chart(\n        \"Monthly Student Enrollments\",\n        \"line\",\n        months,\n        [enrollments[m] for m in months],\n        \"New Students\",\n        \"Month\",\n        \"Number of Students\"\n    )\n\n\n# ==========================================\n# 10. MONTHLY RECORDED PAYMENTS\n# ==========================================\n\npayments = chart_data.get(\n    \"MonthlyPayments\", {}\n)\n\nif payments:\n\n    months = sorted(payments.keys())\n\n    add_chart(\n        \"Monthly Recorded Payments\",\n        \"line\",\n        months,\n        [payments[m] for m in months],\n        \"Recorded Payments\",\n        \"Month\",\n        \"Payment Amount\"\n    )\n\n\n# ==========================================\n# 11. SESSION TIME VS QUIZ SCORE\n# ==========================================\n\nsession_scatter = chart_data.get(\n    \"SessionTimeVsQuizScore\", []\n)\n\nif session_scatter:\n\n    add_chart(\n        \"Session Time vs Quiz Score\",\n        \"scatter\",\n        [],\n        session_scatter,\n        \"Students\",\n        \"Average Session Time\",\n        \"Quiz Score (%)\",\n        percentage=True\n    )\n\n\n# ==========================================\n# 12. VIDEOS WATCHED VS QUIZ SCORE\n# ==========================================\n\nvideo_scatter = chart_data.get(\n    \"VideosWatchedVsQuizScore\", []\n)\n\nif video_scatter:\n\n    add_chart(\n        \"Videos Watched vs Quiz Score\",\n        \"scatter\",\n        [],\n        video_scatter,\n        \"Students\",\n        \"Videos Watched\",\n        \"Quiz Score (%)\",\n        percentage=True\n    )\n\n\n# ==========================================\n# 13. DATA QUALITY ANALYSIS\n# ==========================================\n\nadd_chart(\n    \"Dataset Quality Overview\",\n    \"doughnut\",\n    [\"Valid Records\", \"Needs Review\"],\n    [\n        quality[\"ValidRecords\"],\n        quality[\"NeedsReview\"]\n    ],\n    \"Records\"\n)\n\n\n# ==========================================\n# RETURN ALL CHART CONFIGURATIONS\n# ==========================================\n\nreturn charts\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "ec8113ca-4ea1-4c6d-be7f-f98d4b7cd5e4",
+      "name": "Code in Python2"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://quickchart.io/chart",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "=\n{{ JSON.stringify({\n    chart: $json.ChartConfig,\n    width: 1000,\n    height: 600,\n    backgroundColor: \"white\",\n    format: \"png\",\n    version: \"4\"\n}) }}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        800,
+        -192
+      ],
+      "id": "f9e75ea3-194f-45cc-b57d-8ea1e6bb99f0",
+      "name": "Data Visulization"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=\nAct as a Senior Data Analyst and Business Intelligence\nSpecialist working for an online learning platform.\n\nAnalyze the following student engagement KPIs:\n\n{{ JSON.stringify($json, null, 2) }}\n\nGenerate a professional business analytics report\ncontaining the following sections:\n\n1. Executive Summary\n- Summarize the overall platform performance.\n- Highlight the most important findings.\n\n2. Student Engagement Analysis\n- Analyze average session time.\n- Analyze videos watched.\n- Analyze assignment submissions.\n- Identify engagement opportunities.\n\n3. Academic Performance Analysis\n- Analyze average, minimum and maximum quiz scores.\n- Identify academic performance concerns.\n- Suggest improvements.\n\n4. Financial Performance Analysis\n- Analyze total recorded payments.\n- Analyze paying and non-paying students.\n- Identify potential revenue opportunities.\n\n5. Student Retention Analysis\n- Analyze renewal and non-renewal rates.\n- Identify potential retention risks.\n- Recommend retention strategies.\n\n6. Demographic Analysis\n- Analyze student distribution by age, gender,\n  location and subscription type.\n\n7. Trend Analysis\n- Analyze monthly enrollments and recorded payments.\n- Identify meaningful patterns if supported by data.\n\n8. Data Quality Assessment\n- Evaluate the reliability of the dataset.\n- Explain the impact of records requiring review.\n\n9. Business Recommendations\n- Provide five actionable recommendations.\n- Prioritize recommendations by business impact.\n- Suggest measurable success indicators.\n\n10. Conclusion\n- Summarize the key findings and next actions.\n\nIMPORTANT RULES:\n- Use only the provided data.\n- Include actual numerical values and percentages.\n- Never invent statistics or missing information.\n- Do not assume a currency or session time unit.\n- Do not confuse correlation with causation.\n- Distinguish findings from hypotheses.\n- Flag unreliable or inconsistent data.\n- Treat financial and retention conclusions as\n  provisional when data quality issues exist.\n- Use professional, clear business English.\n- Format the report using Markdown headings,\n  bullet points and tables where appropriate.\n",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        784,
+        160
+      ],
+      "id": "443d9dac-705c-44a2-a524-5216b9f9158d",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        784,
+        384
+      ],
+      "id": "9a44400d-4b8e-4cd3-bb2c-6a1b01e0422f",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        1136,
+        -64
+      ],
+      "id": "e3bca8a8-8e29-4055-8b7f-86e5a6253029",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// =============================================\n// STUDENT ENGAGEMENT - AUTOMATED HTML REPORT\n// =============================================\n\nconst items = $input.all();\n\n// Get KPIs from the KPI Analysis node\nconst kpis = $(\"Code in Python1\").first().json;\n\nconst engagement = kpis.EngagementKPIs;\nconst academic = kpis.AcademicKPIs;\nconst financial = kpis.FinancialKPIs;\nconst retention = kpis.RetentionKPIs;\nconst quality = kpis.DataQualityKPIs;\n\n// Get chart names from the chart configuration node\nconst chartConfigs = $(\"Code in Python2\").all();\n\nlet chartsHTML = \"\";\nlet aiReport = \"\";\nlet chartIndex = 0;\n\n// =============================================\n// HELPER FUNCTIONS\n// =============================================\n\nfunction escapeHTML(value) {\n    return String(value ?? \"\")\n        .replace(/&/g, \"&amp;\")\n        .replace(/</g, \"&lt;\")\n        .replace(/>/g, \"&gt;\")\n        .replace(/\"/g, \"&quot;\")\n        .replace(/'/g, \"&#39;\");\n}\n\nfunction formatNumber(value) {\n    if (value === null || value === undefined) {\n        return \"N/A\";\n    }\n\n    return Number(value).toLocaleString(\"en-US\", {\n        maximumFractionDigits: 2\n    });\n}\n\nfunction percentage(value) {\n    return value == null\n        ? \"N/A\"\n        : formatNumber(value) + \"%\";\n}\n\n// Basic safe Markdown formatting\nfunction formatReport(text) {\n    return escapeHTML(text)\n        .replace(/^#{1,2}\\s+(.+)$/gm, \"<h2>$1</h2>\")\n        .replace(/^#{3,6}\\s+(.+)$/gm, \"<h3>$1</h3>\")\n        .replace(/\\*\\*(.+?)\\*\\*/g, \"<strong>$1</strong>\")\n        .replace(/^[-*]\\s+(.+)$/gm,\n            '<div class=\"bullet\">• $1</div>')\n        .replace(/\\n/g, \"<br>\");\n}\n\n// =============================================\n// EXTRACT CHART IMAGES AND AI REPORT\n// =============================================\n\nfor (let i = 0; i < items.length; i++) {\n\n    const item = items[i];\n\n    // Extract QuickChart binary images\n    if (item.binary && item.binary.data) {\n\n        const buffer =\n            await this.helpers.getBinaryDataBuffer(\n                i,\n                \"data\"\n            );\n\n        const base64Image = buffer.toString(\"base64\");\n\n        const chartName =\n            chartConfigs[chartIndex]?.json?.ChartName\n            || `Chart ${chartIndex + 1}`;\n\n        chartsHTML += `\n            <div class=\"chart-card\">\n                <h3>${escapeHTML(chartName)}</h3>\n                <img\n                    src=\"data:image/png;base64,${base64Image}\"\n                    alt=\"${escapeHTML(chartName)}\"\n                />\n            </div>\n        `;\n\n        chartIndex++;\n    }\n\n    // Extract Basic LLM Chain output\n    const text =\n        item.json?.text\n        || item.json?.output\n        || item.json?.response;\n\n    if (typeof text === \"string\" && text.trim()) {\n        aiReport += text + \"\\n\\n\";\n    }\n}\n\n// =============================================\n// KPI CARDS\n// =============================================\n\nconst cards = [\n    {\n        label: \"Total Students\",\n        value: formatNumber(engagement.TotalStudents),\n        color: \"#2563eb\"\n    },\n    {\n        label: \"Total Recorded Payments\",\n        value: formatNumber(\n            financial.TotalRecordedRevenue\n        ),\n        color: \"#059669\"\n    },\n    {\n        label: \"Renewal Rate\",\n        value: percentage(\n            retention.RenewalRatePercent\n        ),\n        color: \"#7c3aed\"\n    },\n    {\n        label: \"Average Quiz Score\",\n        value: percentage(academic.AvgQuizScore),\n        color: \"#ea580c\"\n    },\n    {\n        label: \"Average Session Time\",\n        value: formatNumber(\n            engagement.AvgSessionTime\n        ),\n        color: \"#0891b2\"\n    },\n    {\n        label: \"Average Videos Watched\",\n        value: formatNumber(\n            engagement.AvgVideosWatched\n        ),\n        color: \"#2563eb\"\n    },\n    {\n        label: \"Average Assignments Submitted\",\n        value: formatNumber(\n            engagement.AvgAssignmentsSubmitted\n        ),\n        color: \"#db2777\"\n    },\n    {\n        label: \"Paying Students\",\n        value: formatNumber(financial.PayingStudents),\n        color: \"#059669\"\n    }\n];\n\nconst cardsHTML = cards.map(card => `\n    <div class=\"kpi-card\"\n         style=\"border-top: 4px solid ${card.color}\">\n        <div class=\"kpi-label\">\n            ${escapeHTML(card.label)}\n        </div>\n        <div class=\"kpi-value\"\n             style=\"color:${card.color}\">\n            ${escapeHTML(card.value)}\n        </div>\n    </div>\n`).join(\"\");\n\n// =============================================\n// REPORT DATE\n// =============================================\n\nconst reportDate = new Date().toLocaleDateString(\n    \"en-GB\",\n    {\n        day: \"numeric\",\n        month: \"long\",\n        year: \"numeric\",\n        timeZone: \"Asia/Riyadh\"\n    }\n);\n\n// =============================================\n// BUILD HTML DOCUMENT\n// =============================================\n\nconst html = `\n<!DOCTYPE html>\n<html lang=\"en\">\n\n<head>\n\n<meta charset=\"UTF-8\">\n\n<meta name=\"viewport\"\n      content=\"width=device-width, initial-scale=1.0\">\n\n<title>Student Engagement Analytics Report</title>\n\n<style>\n\n* {\n    box-sizing: border-box;\n}\n\nbody {\n    margin: 0;\n    font-family: Arial, Helvetica, sans-serif;\n    background: #f1f5f9;\n    color: #1e293b;\n}\n\n.header {\n    background: linear-gradient(\n        135deg, #0f172a, #1e40af\n    );\n    color: white;\n    padding: 50px 7%;\n}\n\n.header h1 {\n    font-size: 34px;\n    margin: 0 0 12px;\n}\n\n.header p {\n    color: #cbd5e1;\n    line-height: 1.6;\n}\n\n.tag {\n    display: inline-block;\n    background: #ffffff20;\n    border-radius: 20px;\n    padding: 8px 16px;\n    font-size: 12px;\n    letter-spacing: 1px;\n}\n\n.container {\n    max-width: 1500px;\n    margin: auto;\n    padding: 35px;\n}\n\n.section-title {\n    font-size: 24px;\n    margin-top: 35px;\n    margin-bottom: 20px;\n    padding-left: 12px;\n    border-left: 5px solid #2563eb;\n}\n\n.kpi-grid {\n    display: grid;\n    grid-template-columns:\n        repeat(auto-fit, minmax(220px, 1fr));\n    gap: 20px;\n}\n\n.kpi-card {\n    background: white;\n    padding: 25px;\n    border-radius: 12px;\n    box-shadow: 0 3px 12px #00000009;\n}\n\n.kpi-label {\n    color: #64748b;\n    font-size: 14px;\n    margin-bottom: 15px;\n}\n\n.kpi-value {\n    font-size: 32px;\n    font-weight: bold;\n}\n\n.chart-grid {\n    display: grid;\n    grid-template-columns:\n        repeat(2, minmax(0, 1fr));\n    gap: 22px;\n}\n\n.chart-card {\n    background: white;\n    padding: 20px;\n    border-radius: 12px;\n    box-shadow: 0 3px 12px #00000009;\n    break-inside: avoid;\n}\n\n.chart-card h3 {\n    font-size: 16px;\n    color: #334155;\n    margin: 0 0 15px;\n}\n\n.chart-card img {\n    width: 100%;\n    height: auto;\n    display: block;\n}\n\n.ai-report {\n    background: white;\n    border-radius: 12px;\n    padding: 35px;\n    line-height: 1.8;\n    font-size: 15px;\n    box-shadow: 0 3px 12px #00000009;\n    overflow-wrap: anywhere;\n}\n\n.ai-report h2 {\n    color: #1e40af;\n    margin-top: 25px;\n    border-bottom: 1px solid #e2e8f0;\n    padding-bottom: 10px;\n}\n\n.ai-report h3 {\n    color: #334155;\n}\n\n.bullet {\n    padding-left: 15px;\n}\n\n.warning {\n    background: #fffbeb;\n    border-left: 5px solid #d97706;\n    padding: 22px;\n    margin: 25px 0;\n    border-radius: 8px;\n    line-height: 1.6;\n}\n\n.footer {\n    background: #0f172a;\n    color: #cbd5e1;\n    padding: 25px;\n    text-align: center;\n    font-size: 13px;\n}\n\n.print-button {\n    background: #2563eb;\n    color: white;\n    padding: 12px 22px;\n    border: none;\n    border-radius: 8px;\n    cursor: pointer;\n    font-size: 14px;\n    margin-top: 15px;\n}\n\n@media (max-width: 800px) {\n    .chart-grid {\n        grid-template-columns: 1fr;\n    }\n\n    .container {\n        padding: 18px;\n    }\n\n    .header h1 {\n        font-size: 26px;\n    }\n}\n\n@media print {\n    body {\n        background: white;\n    }\n\n    .print-button {\n        display: none;\n    }\n\n    .chart-card, .kpi-card {\n        break-inside: avoid;\n        box-shadow: none;\n        border: 1px solid #ddd;\n    }\n\n    .header, .footer {\n        print-color-adjust: exact;\n        -webkit-print-color-adjust: exact;\n    }\n}\n\n</style>\n\n</head>\n\n<body>\n\n<header class=\"header\">\n\n    <span class=\"tag\">\n        AI-POWERED BUSINESS INTELLIGENCE\n    </span>\n\n    <h1>Student Engagement Analytics Report</h1>\n\n    <p>\n        Student Engagement | Academic Performance |\n        Financial Analysis | Retention\n    </p>\n\n    <p>Report generated: ${reportDate}</p>\n\n    <button class=\"print-button\"\n            onclick=\"window.print()\">\n        Print / Save as PDF\n    </button>\n\n</header>\n\n<main class=\"container\">\n\n    <h2 class=\"section-title\">\n        01 — Key Performance Indicators\n    </h2>\n\n    <div class=\"kpi-grid\">\n        ${cardsHTML}\n    </div>\n\n    <p style=\"color:#64748b;font-size:13px\">\n        Payment currency and session time unit\n        are not specified in the source dataset.\n    </p>\n\n    <h2 class=\"section-title\">\n        02 — Data Quality Assessment\n    </h2>\n\n    <div class=\"warning\">\n\n        <strong>Data Quality Status</strong>\n\n        <p>\n            Valid records:\n            ${formatNumber(quality.ValidRecords)}\n            <br>\n\n            Records requiring review:\n            ${formatNumber(quality.NeedsReview)}\n            <br>\n\n            Review percentage:\n            ${percentage(quality.NeedsReviewPercent)}\n        </p>\n\n        <p>\n            Records flagged for review should be\n            investigated before using the results\n            for business decisions.\n        </p>\n\n    </div>\n\n    <h2 class=\"section-title\">\n        03 — Data Visualization\n    </h2>\n\n    <p>\n        ${chartIndex} automatically generated charts.\n    </p>\n\n    <div class=\"chart-grid\">\n        ${chartsHTML || \"<p>No charts received.</p>\"}\n    </div>\n\n    <h2 class=\"section-title\">\n        04 — AI-Generated Business Insights\n    </h2>\n\n    <div class=\"ai-report\">\n\n        ${aiReport\n            ? formatReport(aiReport)\n            : \"<p>No AI analysis received.</p>\"\n        }\n\n    </div>\n\n</main>\n\n<footer class=\"footer\">\n\n    AI-Powered Student Engagement Analytics System\n\n    <br><br>\n\n    Automated using n8n, Python, QuickChart\n    and Google Gemini\n\n</footer>\n\n</body>\n</html>\n`;\n\n// =============================================\n// CONVERT HTML INTO DOWNLOADABLE FILE\n// =============================================\n\nconst file = await this.helpers.prepareBinaryData(\n    Buffer.from(html, \"utf-8\"),\n    \"Student_Engagement_Report.html\",\n    \"text/html\"\n);\n\nreturn [{\n    json: {\n        ReportName: \"Student Engagement Analytics Report\",\n        GeneratedDate: reportDate,\n        TotalStudents: engagement.TotalStudents,\n        ChartsIncluded: chartIndex,\n        AIAnalysisIncluded: Boolean(aiReport.trim()),\n        Status: \"Report generated\"\n    },\n    binary: {\n        data: file\n    }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        -64
+      ],
+      "id": "d6758cf0-c32d-4b57-9f6d-2da3e68f82f7",
+      "name": "HTML Doc"
+    },
+    {
+      "parameters": {
+        "sendTo": "shathanaelmansour@gmail.com",
+        "subject": "=Student Engagement Analytics Report - {{ $now.toFormat('dd MMM yyyy') }}",
+        "message": "= <div style=\"font-family:Arial,sans-serif;             max-width:650px;             margin:auto;             color:#1e293b;\">      <div style=\"background:#0f172a;                 color:white;                 padding:25px;                 border-radius:10px;\">          <h2>Student Engagement Analytics Report</h2>          <p>Automated Business Intelligence Report</p>      </div>      <p>Dear Team,</p>      <p>         Please find attached the latest automated         Student Engagement Analytics Report.     </p>      <h3 style=\"color:#2563eb;\">         Report Summary     </h3>      <table style=\"width:100%;                   border-collapse:collapse;\">          <tr style=\"background:#f1f5f9;\">             <td style=\"padding:12px;\">Report Date</td>             <td>{{ $json.GeneratedDate }}</td>         </tr>          <tr>             <td style=\"padding:12px;\">Total Students</td>             <td>{{ $json.TotalStudents }}</td>         </tr>          <tr style=\"background:#f1f5f9;\">             <td style=\"padding:12px;\">Charts Included</td>             <td>{{ $json.ChartsIncluded }}</td>         </tr>          <tr>             <td style=\"padding:12px;\">AI Analysis</td>             <td>                 {{ $json.AIAnalysisIncluded                    ? 'Included' : 'Unavailable' }}             </td>         </tr>      </table>      <h3 style=\"color:#2563eb;\">         Report Contents     </h3>      <ul>         <li>Key Performance Indicators (KPIs)</li>         <li>Student Engagement Analysis</li>         <li>Academic Performance Analysis</li>         <li>Financial Performance Analysis</li>         <li>Student Retention Analysis</li>         <li>Data Visualization Charts</li>         <li>AI-Generated Business Recommendations</li>         <li>Data Quality Assessment</li>     </ul>      <p>         Download the attached HTML report and open         it using your web browser to view the         complete analytics dashboard.     </p>      <p>Best regards,<br>        Automated Data Analytics System</p>      <hr style=\"border:1px solid #e2e8f0;\">      <p style=\"font-size:12px;color:#64748b;\">         This email was automatically generated         using n8n, Python, QuickChart and Google Gemini.     </p>  </div>",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1584,
+        -64
+      ],
+      "id": "1ce9451e-10df-49a7-a043-e82f11e137d9",
+      "name": "Send a message",
+      "webhookId": "4dff3a22-d39e-4610-82dc-b6ec9d52b9d1",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "OZpUIwNPU9bajhmc",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Google Sheets Trigger": {
+      "main": [
+        [
+          {
+            "node": "Code in Python",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in Python": {
+      "main": [
+        [
+          {
+            "node": "Code in Python1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in Python1": {
+      "main": [
+        [
+          {
+            "node": "Code in Python2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in Python2": {
+      "main": [
+        [
+          {
+            "node": "Data Visulization",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Data Visulization": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "HTML Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML Doc": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "aaab1f1f-371f-45d0-94ce-13feeb2425e3",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e3d6d5e8b0ebbbdf2e17b17146527f89f9baca88eb20bc9a3d647119a99ca6a3"
+  },
+  "nodeGroups": [],
+  "id": "IZiZ4gC8NmFZ5swq",
+  "tags": []
+}
